@@ -87,23 +87,12 @@ fn land_cross(
     win: &mut Window,
     cx: &mut App,
 ) {
-    let Some((at, changed)) = strip_drag::with(|drag| {
-        if drag.from.as_ref() != Some(window) {
-            return None;
-        }
-        let at = crate::scale::logical_point(win.cross_window_bounds().origin + position);
-        Some((at, drag.point.replace(at) != Some(at)))
+    let state = store.snapshot();
+    let Some(release) = desktop_release(window, &state, || {
+        crate::scale::logical_point(win.cross_window_bounds().origin + position)
     }) else {
         return;
     };
-    let state = store.snapshot();
-    let Some(mut release) = strip_drag::release(window, &state.focus_order) else {
-        return;
-    };
-    if changed && let Release::Across(landing) = &mut release {
-        let rect = strip_drag::with(|drag| drag.windows[&landing.window]);
-        landing.index = surface_index(&state, &landing.window, (at.0 - rect.x, at.1 - rect.y));
-    }
     let tab = match &release {
         Release::Across(landing) => &landing.tab,
         Release::Outside { tab, .. } => tab,
@@ -112,6 +101,30 @@ fn land_cross(
     end(window.as_str());
     emit.send(cross_message(&state, release, tabs), win, cx);
     cx.refresh_windows();
+}
+
+fn desktop_release(
+    source: &WindowId,
+    state: &ardia_state::BrowserState,
+    position: impl FnOnce() -> (f32, f32),
+) -> Option<Release> {
+    let at = strip_drag::with(|drag| {
+        if drag.from.as_ref() != Some(source) {
+            return None;
+        }
+        let at = position();
+        drag.set_point(at);
+        Some(at)
+    })?;
+    let mut release = strip_drag::release(source, &state.focus_order)?;
+    if let Release::Across(landing) = &mut release
+        && landing.index.is_none()
+        && !state.auto_hides_tabs(landing.window.as_str())
+    {
+        let rect = strip_drag::with(|drag| drag.windows.get(&landing.window).copied())?;
+        landing.index = surface_index(state, &landing.window, (at.0 - rect.x, at.1 - rect.y));
+    }
+    Some(release)
 }
 
 fn surface_release(
@@ -229,6 +242,68 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn release_before_the_target_repaints_inserts_at_the_visible_gap(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::{Browser, SteppedClock, tab_selector};
+        use ardia_state::model::TabLayout;
+        use ardia_state::windows::WindowKind;
+
+        let _clock = SteppedClock::start();
+        for (layout, selector, hidden, batched) in [
+            (TabLayout::Sidebar, "tab-row", false, false),
+            (TabLayout::Sidebar, "tab-row", false, true),
+            (TabLayout::Sidebar, "tab-row", true, false),
+            (TabLayout::Top, "strip-tab", false, false),
+            (TabLayout::Top, "strip-tab", false, true),
+        ] {
+            let target = Browser::open(cx);
+            let first = target.active();
+            let second = target.new_tab(cx, "https://second.test/");
+            target.set_tab_layout(cx, layout);
+            target.redraw(cx);
+            target.settle_rows(cx);
+            let row = target.drawn(cx, tab_selector(selector, &second));
+            let (x, y) = crate::scale::logical_point(row.origin + point(px(4.), px(4.)));
+            if hidden {
+                target.toggle_sidebar(cx);
+                target.update(cx, |view, _, _| view.snap_dock(0.));
+                target.redraw(cx);
+            }
+            let source = target
+                .host
+                .open_window(WindowKind::Main, Some("https://source.test/"))
+                .unwrap();
+            let state = target.state();
+            let tab = state.windows[&source].tab_ids[0].clone();
+            let rect = strip_drag::with(|drag| drag.windows[&target.window]);
+            let at = (rect.x + x, rect.y + y);
+            strip_drag::moved(&source, &tab, (rect.x + 1., rect.y + 1.));
+            strip_drag::set_insert(&target.window, Some(0));
+            if batched {
+                strip_drag::moved(&source, &tab, at);
+            }
+            let release = desktop_release(&source, &state, || at).unwrap();
+            let Msg::Stores(actions) = cross_message(&state, release, vec![tab.clone()]) else {
+                panic!("unexpected tear-off")
+            };
+            for action in actions {
+                target.act(cx, action);
+            }
+            let expected = if hidden {
+                vec![first.clone(), second.clone(), tab.clone()]
+            } else {
+                vec![first.clone(), tab.clone(), second.clone()]
+            };
+            assert_eq!(
+                target.state().windows[&target.window].tab_ids.as_slice(),
+                expected.as_slice()
+            );
+            target.remove_window(cx);
+        }
+    }
 
     #[gpui::test]
     fn sidebar_release_across_a_display_gap_uses_the_mouse_up_position(

@@ -165,6 +165,14 @@ pub struct CrossDrag {
     pub landed: HashMap<WindowId, LandedMotion>,
 }
 
+impl CrossDrag {
+    pub(super) fn set_point(&mut self, point: (f32, f32)) {
+        if self.point.replace(point) != Some(point) {
+            self.inserts.clear();
+        }
+    }
+}
+
 thread_local! {
     static CROSS: RefCell<CrossDrag> = RefCell::new(CrossDrag::default());
 }
@@ -212,9 +220,7 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
 }
 
 pub fn note_bounds(window: &WindowId, rect: ScreenRect) {
-    with(|c| {
-        c.windows.insert(window.clone(), rect);
-    });
+    with(|c| c.windows.insert(window.clone(), rect));
 }
 
 pub fn note_window_order(front_to_back: Arc<Vec<WindowId>>) {
@@ -847,7 +853,7 @@ pub fn moved(window: &WindowId, tab: &TabId, point: (f32, f32)) -> bool {
         let was_over = c.point.and_then(|p| over(c, p, &c.window_order)).cloned();
         c.tab = Some(tab.clone());
         c.from = Some(window.clone());
-        c.point = Some(point);
+        c.set_point(point);
         let now_over = over(c, point, &c.window_order).cloned();
         let entered = now_over.as_ref().filter(|w| *w != window);
         if entered.is_some() && entered != was_over.as_ref().filter(|w| *w != window) {
@@ -984,11 +990,7 @@ pub fn release(window: &WindowId, focus_order: &[WindowId]) -> Option<Release> {
         }
         match target {
             Some(target) if target == *window => None,
-            Some(target) => Some(Release::Across(Landing {
-                tab,
-                window: target,
-                index,
-            })),
+            Some(window) => Some(Release::Across(Landing { tab, window, index })),
             None => {
                 let source = c.windows.get(window)?;
                 Some(Release::Outside {
