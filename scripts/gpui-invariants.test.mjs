@@ -792,6 +792,15 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
+test("tab drag targets and pointer events share desktop coordinates across displays (#14578)", () => {
+  const handlers = rustFns(production(read("crates/ardia-ui/src/sidebar/drag/cross_window.rs")));
+  for (const name of ["track_cross_window", "note_cross_move", "land_cross"]) {
+    const { body } = handlers.find((fn) => fn.name === name);
+    assert.match(body, /\.cross_window_bounds\(\)/, name);
+    assert.doesNotMatch(body, /\.bounds\(\)/, name);
+  }
+});
+
 test("drag pointer input and drag cancels wake a frame the platform still owes", () => {
   const dispatch = rustFns(production(read("third_party/gpui/gpui/src/window.rs"))).find((fn) => fn.name === "dispatch_mouse_event").body;
   assert.match(dispatch, /let drag_frame_owed = cx\.active_drag\.is_some\(\)\s*&& \(event\.is::<MouseMoveEvent>\(\) \|\| event\.is::<MouseUpEvent>\(\)\)\s*&& self\.invalidator\.is_dirty\(\);/);
