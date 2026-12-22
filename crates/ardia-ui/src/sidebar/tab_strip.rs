@@ -3209,14 +3209,6 @@ fn top_key(e: &Entry) -> Option<String> {
     }
 }
 
-fn incoming_gap(width: f32) -> AnyElement {
-    div()
-        .flex_none()
-        .w(px(width))
-        .h(px(STRIP_HEIGHT))
-        .into_any_element()
-}
-
 fn bounds_probe(window: WindowId, order: std::sync::Arc<Vec<WindowId>>) -> AnyElement {
     canvas(
         move |_, w, _cx| {
@@ -3969,7 +3961,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             }
         };
         if insert == Some(slot_index) {
-            items.push(incoming_gap(layout.widths.chip));
+            items.push(crate::sidebar::drag::incoming_strip_gap(
+                c,
+                layout.widths.chip,
+            ));
         }
         let current_slot = slot_index;
         slot_index += 1;
@@ -4000,7 +3995,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     }
     flush_culled(&mut culled_run, &mut items);
     if insert == Some(slot_index) {
-        items.push(incoming_gap(layout.widths.chip));
+        items.push(crate::sidebar::drag::incoming_strip_gap(
+            c,
+            layout.widths.chip,
+        ));
     }
     if !crate::sidebar::strip_drag::active(&c.window.id) {
         let state = Arc::clone(c.state);

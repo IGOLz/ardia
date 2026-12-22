@@ -23,6 +23,63 @@ pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
     .on_mouse_up_out(gpui::MouseButton::Left, release)
 }
 
+fn incoming_face(c: &Chrome, width: f32, height: f32) -> Option<gpui::Div> {
+    strip_drag::incoming(&c.window.id, &c.state.focus_order)?;
+    let (source, id) = strip_drag::with(|drag| Some((drag.from.clone()?, drag.tab.clone()?)))?;
+    let tab = c.state.tab(id.as_str())?;
+    if tab.window_id != source || tab.is_incognito() != c.window.profile_id.is_incognito() {
+        return None;
+    }
+    let mut ghost = Ghost::new(c, tab, DragKind::Row, width, 0.);
+    ghost.count = with_drag(source.as_str(), |drag| drag.moving.len()).max(1);
+    let compact = width < crate::sidebar::strip_layout::TITLE_MIN_CHIP;
+    Some(
+        ghost_face(
+            &ghost,
+            width,
+            height,
+            row_look::chrome_radius(),
+            compact,
+            1.,
+            0.,
+        )
+        .debug_selector(move || format!("incoming-tab:{id}"))
+        .flex_none(),
+    )
+}
+
+pub fn incoming_row_gap(c: &Chrome, before: Option<&TabId>, height: f32) -> gpui::Div {
+    let at_gap = strip_drag::with(|drag| {
+        drag.tab.is_some()
+            && drag
+                .inserts
+                .get(&c.window.id)
+                .and_then(|i| c.window.tab_ids.get(*i))
+                == before
+    });
+    let row = sidebar::row_height();
+    div()
+        .flex_none()
+        .h(Pixels::from(height))
+        .when(height < f32::from(px(row)), |gap| gap.overflow_hidden())
+        .when(at_gap, |gap| {
+            gap.children(incoming_face(c, row_ghost_width(c), row))
+        })
+}
+
+pub fn incoming_strip_gap(c: &Chrome, width: f32) -> AnyElement {
+    use crate::sidebar::strip_layout::{ITEM_HEIGHT, STRIP_HEIGHT};
+
+    div()
+        .flex_none()
+        .w(px(width))
+        .h(px(STRIP_HEIGHT))
+        .flex()
+        .items_center()
+        .children(incoming_face(c, width, ITEM_HEIGHT))
+        .into_any_element()
+}
+
 fn note_cross_move(
     window: &WindowId,
     store: &Arc<ardia_state::BrowserStore>,
@@ -213,6 +270,76 @@ fn strip_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn incoming_tab_fills_the_gap_until_release_or_cancel(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, SteppedClock, tab_selector};
+        use ardia_state::model::TabLayout;
+        use ardia_state::windows::WindowKind;
+
+        let _clock = SteppedClock::start();
+        let target = Browser::open(cx);
+        let first = target.active();
+        let second = target.new_tab(cx, "https://second.test/");
+        let source = target
+            .host
+            .open_window(WindowKind::Main, Some("https://incoming.test/"))
+            .unwrap();
+        let tab = target.state().windows[&source].tab_ids[0].clone();
+        let preview = tab_selector("incoming-tab", &tab);
+        for (layout, selector) in [
+            (TabLayout::Sidebar, "tab-row"),
+            (TabLayout::Top, "strip-tab"),
+        ] {
+            target.set_tab_layout(cx, layout);
+            target.redraw(cx);
+            target.settle_rows(cx);
+            target.settle_strip(cx);
+            let row = target.drawn(cx, tab_selector(selector, &second));
+            let rect = strip_drag::with(|drag| drag.windows[&target.window]);
+            let (x, y) = crate::scale::logical_point(row.origin + point(px(4.), px(4.)));
+            let at = (rect.x + x, rect.y + y);
+            let paint = |cx: &mut gpui::TestAppContext| {
+                target.redraw(cx);
+                crate::sidebar::motion_clock::advance(Duration::from_secs(1));
+                target.redraw(cx);
+            };
+            assert!(target.bounds(cx, preview).is_none());
+            strip_drag::moved(&source, &tab, at);
+            paint(cx);
+            let face = target.drawn(cx, preview);
+            let before = target.drawn(cx, tab_selector(selector, &first));
+            let after = target.drawn(cx, tab_selector(selector, &second));
+            assert!(face.size.width > px(0.) && face.size.height > px(0.));
+            if layout == TabLayout::Sidebar {
+                assert!(before.bottom() <= face.top() && face.bottom() <= after.top());
+            } else {
+                assert!(before.right() <= face.left() && face.right() <= after.left());
+            }
+            assert_eq!(target.state().tabs[&tab].window_id, source);
+            assert!(strip_drag::cancel_cross(&source));
+            paint(cx);
+            assert!(target.bounds(cx, preview).is_none());
+            strip_drag::moved(&source, &tab, (rect.x + rect.w - 1., at.1));
+            if layout == TabLayout::Sidebar {
+                strip_drag::moved(&source, &tab, (at.0, rect.y + rect.h - 1.));
+            }
+            paint(cx);
+            let end = target.drawn(cx, preview);
+            let last = target.drawn(cx, tab_selector(selector, &second));
+            if layout == TabLayout::Sidebar {
+                assert!(end.top() >= last.bottom());
+            } else {
+                assert!(end.left() >= last.right());
+            }
+            assert!(matches!(
+                strip_drag::release(&source, &[]),
+                Some(Release::Across(_))
+            ));
+            paint(cx);
+            assert!(target.bounds(cx, preview).is_none());
+        }
+    }
 
     #[gpui::test]
     fn returning_to_a_carried_tab_preserves_the_source_order(cx: &mut gpui::TestAppContext) {
