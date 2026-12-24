@@ -72,7 +72,8 @@ anything when it is still running or another program keeps its files from being 
 starts it again. A program that only reads them and allows a replacement, such as a virus scanner, doesn't stop it: for a file
 somebody has open, it checks that Windows opens it for replacing and would delete a temporary second name for it, which
 Windows refuses for a running program, and it never marks the real file (#11298). Setup closes programs that use its files
-only when one of them blocks a program file. Before it replaces a file, every install
+only when one of them blocks a program file. When it stops, it opens Ardia again on the version it had, unless Windows
+is shutting down or Ardia's main process still runs from that folder, which it asks Windows (WMI) (#14181). Before it replaces a file, every install
 unpacks `Ardia.exe`, `ArdiaApp.dll`, `chrome_elf.dll` and `chrome.dll` to its temporary folder and opens each as an image
 section (`CreateFileMappingW` with `SEC_IMAGE`), which runs no code. If that fails with an app-control error (4551 and its
 siblings), nothing is changed, and an update starts the installed Ardia again unless Windows is shutting down. Files setup can't
@@ -258,7 +259,10 @@ The bullets below that name the React Native app describe what it did, for an up
   set-aside `session.json` back and opens it with its tabs unloaded (`crates/ardia-state/src/launch_rescue.rs`), since
   Task Manager or a power cut counts as an unfinished start too. It notes the folder it tried in `launch-rescue.json`
   first, and forgets it once a start has settled. If the guard fires again before that, the app opens empty, so a session
-  that crashes Ardia every time gets an empty start after at most four crashes. Nothing in `Recovery` is changed or
+  that crashes Ardia every time gets an empty start after at most four crashes. When Windows asks before a sign-out, the
+  app saves and then renames `launch-starts.txt` to `launch-starts-before-sign-out.txt` (`launch_rescue::SignOut`): the
+  guard reads a missing file as 0, so that start doesn't count. If the sign-out is cancelled, the file gets its name back,
+  unless the guard has written a new one because the start has finished meanwhile (#14549). Nothing in `Recovery` is changed or
   deleted. The other three files are caches or looks that Ardia rebuilds, so they stay there. Chromium's profile (bookmarks,
   history, passwords, cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at
   every launch after onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
