@@ -848,6 +848,9 @@ test("tab drag targets and pointer events share desktop coordinates across displ
     const { body } = handlers.find((fn) => fn.name === name);
     assert.match(body, /\.cross_window_bounds\(\)/, name);
     assert.doesNotMatch(body, /\.bounds\(\)/, name);
+    if (name !== "track_cross_window") {
+      assert.match(body, /note_windows_above_source\(win, cx\)/, name);
+    }
   }
 });
 
